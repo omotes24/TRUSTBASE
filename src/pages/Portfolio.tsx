@@ -16,12 +16,12 @@ function bandText(b: Band): string {
 function bandState(v: number, b: Band): { text: string; alert: boolean } {
   if (v > b.max + 1e-9) return { text: '上限を超えている', alert: true };
   if (v < b.min - 1e-9) return { text: '下限を割っている', alert: true };
-  if (b.max - v < 0.01) return { text: '上限に近い', alert: true };
+  if (b.max - v < 0.02) return { text: '上限に近い', alert: true };
   return { text: '範囲内', alert: false };
 }
 
 export function Portfolio() {
-  const { data } = useApp();
+  const { state, data } = useApp();
   const disp = useDisplay();
   const t = totals(data);
   const classes = byClass(data);
@@ -32,11 +32,11 @@ export function Portfolio() {
   const top = topExposures(data, 5);
   const p = data.policy;
 
-  const fb = classes.find((g) => g.key === 'family_business')!;
-  const fbBand = p.bands.family_business;
+  const own = classes.find((g) => g.key === 'own_company')!;
+  const ownBand = p.bands.own_company;
 
   // 今後90日の支払い（承認待ちを除く）を通貨ごとに
-  const flows = selectFlows(data, {}, {
+  const flows = selectFlows(data, state.decisions, {
     horizonEnd: addDays(data.asOf, 90),
     includePending: false,
     conservative: true,
@@ -50,15 +50,17 @@ export function Portfolio() {
   // 資産の割合に比べて、支払いの割合がいちばん大きい通貨（手元が薄くなりやすい）
   const mismatch = currencies
     .map((g) => ({ c: g.key, asset: g.share, pay: payJPY[g.key] / payTotal }))
-    .filter((x) => x.pay >= 0.03)
+    .filter((x) => x.pay >= 0.03 && x.pay > x.asset * 1.5)
     .sort((a, b) => b.pay / b.asset - a.pay / a.asset)[0];
+  const topCurrency = currencies.slice().sort((a, b) => b.share - a.share)[0];
 
-  const companies = holders.filter((g) => g.key === 'office_jp' || g.key === 'office_sg').reduce((s, g) => s + g.share, 0);
-  const gen1 = holders.find((g) => g.key === 'gen1')!;
-  const jp = countries.find((g) => g.key === 'JP')!;
+  const self = holders.find((g) => g.key === 'self');
+  const restricted = holders.filter((g) => !holderOf(data, g.key).usableByOffice);
+  const restrictedShare = restricted.reduce((s, g) => s + g.share, 0);
+  const jp = countries.find((g) => g.key === 'JP');
   const abroad = countries.filter((g) => g.key !== 'JP');
-  const maxClass = Math.max(0.45, ...classes.map((g) => g.share));
-  const othersOut = classes.filter((g) => g.key !== 'family_business' && bandState(g.share, p.bands[g.key]).text !== '範囲内' && bandState(g.share, p.bands[g.key]).text !== '上限に近い');
+  const maxClass = Math.max(0.45, ...classes.map((g) => Math.max(g.share, p.bands[g.key].max))) * 1.05;
+  const othersOut = classes.filter((g) => g.key !== 'own_company' && bandState(g.share, p.bands[g.key]).text !== '範囲内' && bandState(g.share, p.bands[g.key]).text !== '上限に近い');
 
   return (
     <main className="page" id="main" tabIndex={-1}>
@@ -66,17 +68,17 @@ export function Portfolio() {
         title="内訳"
         answer={
           <>
-            最も大きいのは家業の事業会社株式で、総資産の{formatPct(fb.share)}です。方針の上限（{formatPct(fbBand.max, 0)}）に近づいています。
+            最も大きいのは自社株で、総資産の{formatPct(own.share)}です。方針の上限（{formatPct(ownBand.max, 0)}）に近く、株価が10%動くと、総資産は約{disp.jpy(own.valueJPY * 0.1)}動きます。
           </>
         }
       >
-        <p className="lede">資産の種類・国・通貨・保有者（世代）の4つの切り口で、バランスが方針どおりかを確かめます。割合はすべて総資産{disp.jpy(t.assetsJPY)}に対するものです。</p>
+        <p className="lede">資産の種類・国・通貨・保有者の4つの切り口で、バランスが方針どおりかを確かめます。割合はすべて総資産{disp.jpy(t.assetsJPY)}に対するものです。</p>
       </PageHead>
 
       <div className="panels">
         <Section
           title="資産の種類"
-          note={`家業の株式は長期で${formatPct(0.35, 0)}まで下げる目標です。${
+          note={`自社株は${ownBand.note ?? '方針の範囲に収める'}目標です。${
             othersOut.length === 0
               ? 'それ以外の種類は、方針の範囲に収まっています。'
               : `${othersOut.map((g) => CLASS_NAME[g.key]).join('、')}が方針の範囲を外れています。`
@@ -124,7 +126,12 @@ export function Portfolio() {
           </p>
         </Section>
 
-        <Section title="国" note={`日本が${formatPct(jp.share)}。日本の外にある資産は${formatPct(abroad.reduce((s, g) => s + g.share, 0))}で、うち米国が${formatPct(countries.find((g) => g.key === 'US')!.share)}です。`}>
+        <Section
+          title="国"
+          note={`最も多いのは${COUNTRY_NAME[countries[0].key]}で${formatPct(countries[0].share)}（自社株を含む）。日本の外にある資産は${formatPct(
+            abroad.reduce((s, g) => s + g.share, 0),
+          )}、日本は${formatPct(jp?.share ?? 0)}です。`}
+        >
           <div className="scroll-x">
 <table className="tbl tbl--bars">
             <tbody>
@@ -147,7 +154,11 @@ export function Portfolio() {
 
         <Section
           title="通貨（資産と支払い）"
-          note={`${CURRENCY_NAME[mismatch.c]}は資産の${formatPct(mismatch.asset)}しかないのに、今後90日の支払いの${formatPct(mismatch.pay)}を占めます。`}
+          note={
+            mismatch
+              ? `${CURRENCY_NAME[mismatch.c]}は資産の${formatPct(mismatch.asset)}しかないのに、今後90日の支払いの${formatPct(mismatch.pay)}を占めます。`
+              : `${CURRENCY_NAME[topCurrency.key]}が資産の${formatPct(topCurrency.share)}を占めます。支払いの通貨は、資産の通貨とおおむね釣り合っています。`
+          }
         >
           <div className="scroll-x">
 <table className="tbl tbl--bars">
@@ -184,7 +195,7 @@ export function Portfolio() {
 </div>
           <p className="legend">
             <span className="key-line key-line--navy">資産</span>
-            <span className="key-line key-line--light">今後90日の支払い（承認待ちを除く）</span>
+            <span className="key-line key-line--light">今後90日の支払い（銀行への返済を含み、ほかの承認待ちを除く）</span>
           </p>
           <p>
             外貨がそろって10%安くなると（円高）、円に換えた純資産は約{disp.jpy(foreignNetJPY(data) * 0.1)}減ります。
@@ -192,8 +203,10 @@ export function Portfolio() {
         </Section>
 
         <Section
-          title="保有者（世代）"
-          note={`法人（資産管理会社とシンガポール法人）が${formatPct(companies)}。祖母の持ち分は${disp.jpy(gen1.valueJPY)}で、相続への備えが要ります。`}
+          title="保有者"
+          note={`本人の名義が${formatPct(self?.share ?? 0)}（自社株を含む）。${restricted
+            .map((g) => holderOf(data, g.key).short)
+            .join('と')}の${formatPct(restrictedShare)}は使いみちが決まっていて、本人の判断では動かせません。`}
         >
           <div className="scroll-x">
 <table className="tbl tbl--bars">

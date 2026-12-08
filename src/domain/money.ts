@@ -74,16 +74,27 @@ export function formatPct(ratio: number, digits = 1): string {
   return `${n < 0 ? MINUS : ''}${Math.abs(n).toFixed(digits)}%`;
 }
 
-/** 上2桁で切り上げる（手当ての額を、実行しやすい区切りにする） */
-export function roundUpNice(x: number): number {
+/** 上から digits 桁で切り上げる（手当ての額を、実行しやすい区切りにする） */
+export function roundUpNice(x: number, digits = 2): number {
   if (x <= 0) return 0;
-  const p = Math.pow(10, Math.floor(Math.log10(x)) - 1);
+  const p = Math.pow(10, Math.floor(Math.log10(x)) - (digits - 1));
   return Math.ceil(x / p - 1e-9) * p;
 }
 
-/** 上2桁で切り捨てる（方針の範囲に収まる上限など） */
-export function roundDownNice(x: number): number {
+/** 上から digits 桁で切り捨てる（方針の範囲に収まる上限など） */
+export function roundDownNice(x: number, digits = 2): number {
   if (x <= 0) return 0;
-  const p = Math.pow(10, Math.floor(Math.log10(x)) - 1);
+  const p = Math.pow(10, Math.floor(Math.log10(x)) - (digits - 1));
   return Math.floor(x / p + 1e-9) * p;
+}
+
+/** 株価（「$64.00」） */
+export function formatPrice(price: number, currency: Currency): string {
+  const body = price.toLocaleString('ja-JP', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return currency === 'JPY' ? `${body}円` : `${CURRENCY_SYMBOL[currency]}${body}`;
+}
+
+/** 株数（6400万株 → 「6,400万株」） */
+export function formatShares(n: number): string {
+  return `${jpUnits(n)}株`;
 }

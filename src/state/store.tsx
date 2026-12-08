@@ -1,9 +1,9 @@
 import { createContext, useContext, useEffect, useMemo, useReducer, type ReactNode } from 'react';
-import { DATASET, NEXT_FAMILY_COUNCIL } from '../data/dataset';
-import { evaluateRequest, type Evaluation } from '../domain/approval';
+import { DATASET, NEXT_COMMITTEE } from '../data/dataset';
+import { assumeCures, evaluateRequest, type Evaluation } from '../domain/approval';
 import { addDays, endOfNextMonth } from '../domain/dates';
 import { isOpen, statusOf, type Decisions, type Scenario } from '../domain/forecast';
-import type { CashFlow, Currency, Dataset, Decision } from '../domain/types';
+import type { ApprovalRequest, CashFlow, Currency, Dataset, Decision } from '../domain/types';
 
 export type Horizon = 'month' | 'd90';
 
@@ -55,7 +55,8 @@ const INITIAL: AppState = {
   scenario: DEFAULT_SCENARIO,
 };
 
-const STORAGE_KEY = 'trustbase:v1';
+// 利用者を変えたので、前の版（アナン）の決裁が残らないようにキーを変える
+const STORAGE_KEY = 'trustbase:v2-hayase';
 
 function load(): AppState {
   try {
@@ -110,6 +111,9 @@ interface Ctx {
   dispatch: (a: Action) => void;
   data: Dataset;
   evaluations: Map<string, Evaluation>;
+  /** まだ決裁していない銀行への返済を、手当てとあわせて実行する前提にした決裁 */
+  planned: Decisions;
+  assumedCures: ApprovalRequest[];
 }
 
 const AppContext = createContext<Ctx | null>(null);
@@ -127,11 +131,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const evaluations = useMemo(() => {
     const map = new Map<string, Evaluation>();
-    for (const r of DATASET.requests) map.set(r.id, evaluateRequest(DATASET, state.decisions, r, NEXT_FAMILY_COUNCIL));
+    for (const r of DATASET.requests) map.set(r.id, evaluateRequest(DATASET, state.decisions, r, NEXT_COMMITTEE));
     return map;
   }, [state.decisions]);
 
-  const value = useMemo(() => ({ state, dispatch, data: DATASET, evaluations }), [state, evaluations]);
+  const assumption = useMemo(() => assumeCures(DATASET, state.decisions), [state.decisions]);
+
+  const value = useMemo(
+    () => ({ state, dispatch, data: DATASET, evaluations, planned: assumption.decisions, assumedCures: assumption.assumed }),
+    [state, evaluations, assumption],
+  );
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 }
 
@@ -149,7 +158,7 @@ export function toScenario(data: Dataset, ui: UiScenario): Scenario {
   return { ...ui, horizonEnd: horizonEnd(data, ui.horizon) };
 }
 
-/** ホームで使う、いつも同じ見方（保守的、想定なし） */
+/** ホームで使う、いつも同じ見方（保守的、想定なし。銀行への返済はいつも数える） */
 export function standardScenario(data: Dataset, includePending: boolean, horizon: Horizon = 'month'): Scenario {
   return { ...DEFAULT_SCENARIO, includePending, horizonEnd: horizonEnd(data, horizon) };
 }

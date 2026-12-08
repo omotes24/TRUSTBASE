@@ -1,13 +1,14 @@
 import { useState } from 'react';
 import { CHECK_NAME, VERDICT_NAME, type Evaluation } from '../domain/approval';
-import { formatDate } from '../domain/dates';
+import { formatDate, formatDateTimeW } from '../domain/dates';
 import { isApproved, statusOf } from '../domain/forecast';
 import { CLASS_NAME, COUNTRY_NAME, CURRENCY_NAME } from '../domain/labels';
 import { formatMoney, formatPct } from '../domain/money';
 import type { Decision, DecisionStatus } from '../domain/types';
 import { href } from '../state/router';
 import { openRequests, useApp } from '../state/store';
-import { BalanceChart, BandBar } from '../ui/charts';
+import { BalanceChart, BandBar, LtvGauge } from '../ui/charts';
+import { PERSONA, NEXT_COMMITTEE } from '../data/dataset';
 import { PRIVATE_CLASSES } from '../domain/portfolio';
 import { CheckMark, DateSeal, PageHead, Section, SquareSeal, useDisplay, Verdict, VerdictMark } from '../ui/common';
 
@@ -16,12 +17,12 @@ const STATUS_NAME: Record<DecisionStatus, string> = {
   approved: '承認',
   approved_with_conditions: '条件付きで承認',
   returned: '差し戻し',
-  escalated: '家族会議に付議',
+  escalated: '投資委員会に付議',
 };
 
 /** 印に入れる短い役割名 */
 function sealRole(role: string): string {
-  for (const k of ['財務', '運用', '不動産', '投資']) if (role.includes(k)) return k;
+  for (const k of ['財務', '運用', '米国', '投資']) if (role.includes(k)) return k;
   return role.slice(0, 3);
 }
 
@@ -47,7 +48,7 @@ export function ApprovalList() {
         answer={open.length ? `承認待ち${open.length}件。そのまま承認してよいのは${okCount}件です。` : '承認待ちの案件はありません。'}
       >
         <p className="lede">
-          どの案件も、資金・投資方針・権限・支払先・為替の5つの点を自動で確かめています。決裁は代表だけが行い、起案者・確認者と分けて記録します。
+          どの案件も、資金・担保・投資方針・権限・支払先・為替の6つの点を自動で確かめています。決裁は本人が行い、起案者・確認者と分けて記録します。銀行への返済は、決裁の前でも必ず出ていくお金として、ほかの案件の判定に数えています。
         </p>
       </PageHead>
 
@@ -77,7 +78,7 @@ export function ApprovalList() {
                   return (
                     <tr key={r.id}>
                       <td>
-                        <Verdict verdict={e.verdict} label={escalated ? '家族会議に付議済み' : undefined} />
+                        <Verdict verdict={e.verdict} label={escalated ? `${data.policy.escalationBody}に付議済み` : undefined} />
                       </td>
                       <th scope="row">
                         <a href={href('approvals', r.id)}>{r.title}</a>
@@ -85,7 +86,7 @@ export function ApprovalList() {
                       <td className="r num">{formatMoney(r.amount, r.currency)}</td>
                       <td className="r num">{disp.local(r.amount, r.currency)}</td>
                       <td>{formatDate(r.date)}</td>
-                      <td>{formatDate(r.deadline)}</td>
+                      <td className={r.deadline <= data.asOf ? 'is-alert nowrap' : 'nowrap'}>{r.deadline <= data.asOf ? '今日' : formatDate(r.deadline)}</td>
                       <td className="muted">
                         {r.requester.name}（{r.requester.role}）
                       </td>
@@ -144,7 +145,9 @@ export function ApprovalList() {
                 <span className="num muted">{when(l.at)}</span>
                 <a href={href('approvals', l.requestId)}>{l.requestId}</a>
                 <span>{l.action}</span>
-                <span className="muted">アナン（代表）{l.note ? `　${l.note}` : ''}</span>
+                <span className="muted">
+                  {PERSONA.name}（{PERSONA.role}）{l.note ? `　${l.note}` : ''}
+                </span>
               </li>
             ))}
           </ol>
@@ -187,7 +190,7 @@ type ActionKind = 'approve' | 'approve_cond' | 'escalate' | 'return';
 const ACTION: Record<ActionKind, { status: DecisionStatus; label: string; done: string }> = {
   approve: { status: 'approved', label: '承認する', done: '承認' },
   approve_cond: { status: 'approved_with_conditions', label: '条件付きで承認する', done: '条件付きで承認' },
-  escalate: { status: 'escalated', label: '家族会議に付議する', done: '家族会議に付議' },
+  escalate: { status: 'escalated', label: '投資委員会に付議する', done: '投資委員会に付議' },
   return: { status: 'returned', label: '差し戻す', done: '差し戻し' },
 };
 
@@ -255,7 +258,7 @@ function Detail({ e }: { e: Evaluation }) {
   const confirmText: Record<ActionKind, string> = {
     approve: `承認すると、${formatDate(r.date)}に${formatMoney(r.amount, r.currency)}を${r.payee.name}へ支払う指図が出ます。`,
     approve_cond: `条件付きで承認すると、条件を記録し、手当て（両替）の予定を資金繰りに入れます。支払いは${formatDate(r.date)}です。`,
-    escalate: `家族会議（次回）の議題に入れます。決議が出るまで、支払いは行いません。`,
+    escalate: `${data.policy.escalationBody}（次回は${formatDate(NEXT_COMMITTEE)}）の議題に入れます。決議が出るまで、支払いは行いません。`,
     return: `起案者（${r.requester.name}）に差し戻します。支払いは行いません。`,
   };
 
@@ -275,6 +278,11 @@ function Detail({ e }: { e: Evaluation }) {
           <p className="muted">
             稟議 {r.id}　{r.kind === 'investment' ? '投資' : '支払い'}　起案 {formatDate(r.requestedAt)}　決裁期限 {formatDate(r.deadline)}
           </p>
+          {r.deadlineAt ? (
+            <p className="is-alert">
+              銀行の期限：東京{formatDateTimeW(r.deadlineAt.tokyo)}（ニューヨーク{formatDateTimeW(r.deadlineAt.ny)}）
+            </p>
+          ) : null}
           <h1 className="pagehead__title">{r.title}</h1>
           <p className="doc__amount">
             <span className="doc__money">{formatMoney(r.amount, r.currency)}</span>
@@ -302,11 +310,11 @@ function Detail({ e }: { e: Evaluation }) {
               </td>
               <td className="stamps__final">
                 {decision && isApproved(status) ? (
-                  <DateSeal role="代表" date={decision.at ?? ''} name="アナン" size={64} stamped />
+                  <DateSeal role={PERSONA.role} date={decision.at ?? ''} name={PERSONA.seal} size={64} stamped />
                 ) : status === 'escalated' ? (
                   <span className="stamps__text">
-                    <SquareSeal size={28} />
-                    <span>家族会議へ</span>
+                    <SquareSeal size={28} text={data.policy.escalationSeal} />
+                    <span>{data.policy.escalationBody}へ</span>
                   </span>
                 ) : status === 'returned' ? (
                   <span className="stamps__text">差し戻し</span>
@@ -347,7 +355,7 @@ function Detail({ e }: { e: Evaluation }) {
 
       <div className="doc__grid">
         <div>
-          <Section title="5つの点">
+          <Section title={`${e.checks.length}つの点`}>
             <ul className="checks">
               {e.checks.map((c) => (
                 <li key={c.key} className="checks__item">
@@ -395,7 +403,29 @@ function Detail({ e }: { e: Evaluation }) {
         </div>
 
         <div>
-          <Section title="資金への影響" note={`保守的な見方（見込みの入金は数えない）で、${formatDate(fcEnd, { weekday: false })}まで。`}>
+          {e.collateral && (r.cureOf || e.collateral.statusBefore !== 'ok') ? (
+            <Section title="担保への影響" note="担保の比率（借入 ÷ 担保の株の価値）。">
+              <LtvGauge
+                loan={e.collateral.loan}
+                marks={
+                  r.cureOf
+                    ? [
+                        { value: e.collateral.before, label: `いま ${formatPct(e.collateral.before)}`, tone: status === 'pending' ? 'now' : 'before' },
+                        { value: e.collateral.after, label: `返したあと ${formatPct(e.collateral.after)}`, tone: status === 'pending' ? 'after' : 'now' },
+                      ]
+                    : [{ value: e.collateral.before, label: `いま ${formatPct(e.collateral.before)}`, tone: 'now' }]
+                }
+                title="担保の比率"
+              />
+            </Section>
+          ) : null}
+
+          <Section
+            title="資金への影響"
+            note={`保守的な見方（見込みの入金は数えない）で、${formatDate(fcEnd, { weekday: false })}まで。${
+              e.assumedCures.length ? `銀行への返済（${e.assumedCures.map((c) => c.id).join('、')}）とその手当てを実行する前提です。` : ''
+            }`}
+          >
             <BalanceChart
               fc={e.forecastWith}
               baseline={e.forecastWithout}
@@ -446,7 +476,7 @@ function Detail({ e }: { e: Evaluation }) {
                 </p>
               </div>
             ) : null}
-            {!impact.assetClass && impact.budgetLeftAfter === undefined ? <p>資産の配分に関わらない支払いです。</p> : null}
+            {!impact.assetClass && impact.budgetLeftAfter === undefined ? <p>{e.checks.find((c) => c.key === 'policy')?.summary}</p> : null}
             {impact.assetClass || impact.budgetLeftAfter !== undefined ? (
               <p className="legend">
                 <span className="key-line key-line--navy">いま</span>
@@ -476,7 +506,9 @@ function Detail({ e }: { e: Evaluation }) {
                 ))}
               </fieldset>
             ) : null}
-            {e.verdict === 'council' ? <p>代表の権限では承認できません。家族会議に付議するか、起案者に差し戻してください。</p> : null}
+            {e.verdict === 'council' ? (
+              <p>本人の決裁では承認できません。{data.policy.escalationBody}に付議するか、起案者に差し戻してください。</p>
+            ) : null}
             <label className="field">
               <span className="field__label">コメント（差し戻すときは必須）</span>
               <textarea value={comment} onChange={(ev) => setComment(ev.target.value)} rows={3} />
@@ -522,7 +554,12 @@ function Detail({ e }: { e: Evaluation }) {
               </ul>
             ) : null}
             {decision?.comment ? <p>コメント：{decision.comment}</p> : null}
-            {isApproved(status) ? <p className="muted">この支払いは、資金繰りの計算に確定した出金として入りました。</p> : null}
+            {isApproved(status) ? (
+              <p className="muted">
+                この支払いは、資金繰りの計算に確定した出金として入りました。
+                {r.cureOf ? '担保の比率も、返したあとの値で計算し直しています。' : ''}
+              </p>
+            ) : null}
             <div className="buttons">
               {status === 'escalated' ? (
                 <button type="button" className="btn" onClick={() => dispatch({ type: 'undo', requestId: r.id })}>

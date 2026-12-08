@@ -59,8 +59,9 @@ export function Section({ title, note, children, id }: { title: string; note?: R
 
 // ── 判定の印 ───────────────────────────────
 
-/** ○ 承認してよい／△ 条件付き／角印「会」家族会議 */
+/** ○ 承認してよい／△ 条件付き／角印（投資委員会など、組織で決めるもの） */
 export function VerdictMark({ verdict, size = 18 }: { verdict: Verdict; size?: number }) {
+  const { data } = useApp();
   if (verdict === 'ok') {
     return (
       <svg className="mark mark--navy" width={size} height={size} viewBox="0 0 20 20" aria-hidden="true">
@@ -75,7 +76,7 @@ export function VerdictMark({ verdict, size = 18 }: { verdict: Verdict; size?: n
       </svg>
     );
   }
-  return <SquareSeal size={size} />;
+  return <SquareSeal size={size} text={data.policy.escalationSeal} />;
 }
 
 export function Verdict({ verdict, label }: { verdict: Verdict; label?: string }) {
@@ -109,8 +110,18 @@ export function CheckMark({ status }: { status: CheckStatus }) {
   );
 }
 
-/** 角印「会」：家族会議（組織の決定）の印 */
-export function SquareSeal({ size = 18, text = '会' }: { size?: number; text?: string }) {
+/** 印と文を1行に並べる（表の中など） */
+export function Marked({ status, children }: { status: CheckStatus; children: ReactNode }) {
+  return (
+    <span className="marked">
+      <CheckMark status={status} />
+      <span>{children}</span>
+    </span>
+  );
+}
+
+/** 角印：組織で決める（投資委員会など）ことを表す印 */
+export function SquareSeal({ size = 18, text }: { size?: number; text: string }) {
   return (
     <svg className="mark mark--red" width={size} height={size} viewBox="0 0 20 20" aria-hidden="true">
       <rect x="2" y="2" width="16" height="16" rx="1.5" fill="none" strokeWidth="1.6" />

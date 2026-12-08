@@ -58,8 +58,9 @@ export function Assets() {
         }
       >
         <p className="lede">
-          6つの金融機関と直接保有（不動産・非上場株式・美術品）の{data.holdings.length}の資産を、8つの国と地域、5つの通貨、4世代の分まとめ、想定の為替レートで
-          {CURRENCY_NAME[disp.currency]}に換えて合わせています。
+          {data.institutions.filter((i) => i.feed !== 'manual').length}つの金融機関と直接保有（不動産・非上場株式・美術品）の{data.holdings.length}の資産を、
+          {new Set(data.holdings.map((h) => h.country)).size}つの国と地域、{new Set(data.holdings.map((h) => h.currency)).size}つの通貨、
+          {data.holders.length}つの名義（本人・法人・財団・信託）の分まとめ、想定の為替レートで{CURRENCY_NAME[disp.currency]}に換えて合わせています。
         </p>
       </PageHead>
 
@@ -121,7 +122,7 @@ export function Assets() {
 
       <Section
         title="すぐ現金にできるか"
-        note={`家族全体の資産を、現金にするまでの目安で分けています。${formatPct(holdTier.share)}は家業の株式と家族の住まいで、売却しない前提です。`}
+        note={`資産全体を、現金にするまでの目安で分けています。${formatPct(holdTier.share)}は自社株と住まいで、売却しない前提です。`}
       >
         <LadderBar items={lad} format={(v) => disp.jpy(v)} />
       </Section>

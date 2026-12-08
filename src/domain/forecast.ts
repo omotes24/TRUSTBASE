@@ -1,4 +1,4 @@
-// Q2：通貨ごとの残高を、今日から先の日付まで並べる。
+// 通貨ごとの残高を、今日から先の日付まで並べる。
 
 import { addDays } from './dates';
 import { holderOf, spendable } from './portfolio';
@@ -8,7 +8,7 @@ import { CURRENCIES } from './types';
 export interface Scenario {
   /** この日まで（含む）を見る */
   horizonEnd: string;
-  /** 承認待ち・家族会議待ちの案件も実行するとみなす */
+  /** 承認待ち・投資委員会待ちの案件も実行するとみなす */
   includePending: boolean;
   /** 見込みの入金は数えない（出金は数える） */
   conservative: boolean;
@@ -18,6 +18,8 @@ export interface Scenario {
   inflowDelay: boolean;
   /** 試算のために足す入出金 */
   extra: CashFlow[];
+  /** 数えない案件（承認の判定で、その案件だけを外して比べるため） */
+  excludeRequests?: string[];
 }
 
 export const STRESS_CALL_SHARE = 0.25;
@@ -46,7 +48,7 @@ export function requestFlow(r: ApprovalRequest, approved: boolean): CashFlow {
     currency: r.currency,
     amount: -r.amount,
     label: r.title,
-    category: r.kind === 'investment' ? 'investment' : 'family',
+    category: r.category ?? (r.cureOf ? 'loan' : r.kind === 'investment' ? 'investment' : r.fromCommitment ? 'capital_call' : 'family'),
     certainty: approved ? 'confirmed' : 'scheduled',
     holder: r.holder,
     requestId: r.id,
@@ -62,10 +64,12 @@ export function selectFlows(d: Dataset, decisions: Decisions, s: Scenario): Cash
   }
 
   for (const r of d.requests) {
+    if (s.excludeRequests?.includes(r.id)) continue;
     const st = statusOf(decisions, r.id);
     if (st === 'returned') continue;
     const approved = isApproved(st);
-    if (approved || s.includePending) out.push(requestFlow(r, approved));
+    // 銀行への返済は、決裁の前でも必ず出ていくお金として数える（払わなければ担保の株が売られる）
+    if (approved || s.includePending || r.cureOf) out.push(requestFlow(r, approved));
     if (approved) out.push(...(decisions[r.id]?.fundingFlows ?? []));
   }
 
@@ -94,8 +98,9 @@ export function selectFlows(d: Dataset, decisions: Decisions, s: Scenario): Cash
       )
     : out;
 
+  // 今日の入出金（当日の返済や当日決済の両替）も数える
   return shifted
-    .filter((f) => f.date > d.asOf && f.date <= s.horizonEnd)
+    .filter((f) => f.date >= d.asOf && f.date <= s.horizonEnd)
     .sort((a, b) => (a.date === b.date ? b.amount - a.amount : a.date < b.date ? -1 : 1));
 }
 

@@ -7,7 +7,7 @@ export const CURRENCIES: readonly Currency[] = ['JPY', 'USD', 'EUR', 'GBP', 'SGD
 export type CountryCode = 'JP' | 'US' | 'GB' | 'SG' | 'FR' | 'DE' | 'EU' | 'CH';
 
 export type AssetClass =
-  | 'family_business'
+  | 'own_company'
   | 'real_estate'
   | 'listed_equity'
   | 'bond'
@@ -16,20 +16,19 @@ export type AssetClass =
   | 'cash'
   | 'other';
 
-/** 現金にするまでの目安。'hold' は売却しない前提（議決権・家族の住まいなど）。 */
+/** 現金にするまでの目安。'hold' は売却しない前提（自社株・住まいなど）。 */
 export type LiquidityTier = 'today' | 'week' | 'year' | 'long' | 'hold';
 
 export type ValuationMethod = 'balance' | 'market' | 'nav' | 'appraisal' | 'last_round' | 'book';
 
-export type HolderId = 'office_jp' | 'office_sg' | 'gen1' | 'gen2' | 'gen3' | 'gen4';
+export type HolderId = 'self' | 'office_jp' | 'llc_us' | 'office_sg' | 'foundation' | 'trust';
 
 export interface Holder {
   id: HolderId;
   name: string;
   short: string;
-  kind: 'company' | 'person' | 'trust';
-  generation?: 1 | 2 | 3 | 4;
-  /** 代表（アナン）が資産管理会社として動かせるか */
+  kind: 'company' | 'person' | 'trust' | 'foundation';
+  /** 本人が自分の判断で動かせるか（財団・信託は動かせない） */
   usableByOffice: boolean;
   note: string;
 }
@@ -170,8 +169,14 @@ export interface ApprovalRequest {
   country?: CountryCode;
   /** 既存の約束（未払込み）からの払込みか。そうなら非公開資産の合計は増えない */
   fromCommitment?: boolean;
-  /** 予算のある支払い（改修費・分配など） */
+  /** 予算のある支払い（改修費・寄付など） */
   budget?: { label: string; total: number; usedBefore: number };
+  /** 株を担保にした借入の、担保の比率を戻すための返済（借入のid） */
+  cureOf?: string;
+  /** 資金繰りでの分類（省くと、種類から決める） */
+  category?: FlowCategory;
+  /** 時刻まで決まっている期限（銀行の締め切りなど） */
+  deadlineAt?: DualTime;
   /** 起案時に添えられた資料 */
   attachments: string[];
 }
@@ -186,6 +191,8 @@ export interface Decision {
   conditions?: string[];
   /** 条件付きで決裁したときに指示した両替など（以後の資金繰りに入る） */
   fundingFlows?: CashFlow[];
+  /** まだ決裁していないが、実行する前提で数えるもの（銀行への返済など） */
+  assumed?: boolean;
 }
 
 export interface Band {
@@ -195,6 +202,16 @@ export interface Band {
 }
 
 export interface Policy {
+  /** 大きな投資と方針の例外を決める会議体 */
+  escalationBody: string;
+  /** その会議体の印に入れる1文字 */
+  escalationSeal: string;
+  /** 決裁上限を当てはめる案件（投資だけ／すべて） */
+  authorityAppliesTo: 'investment' | 'all';
+  /** 当日決済の両替に上乗せするコスト（bp） */
+  sameDayFxPremiumBps: number;
+  /** 当日決済で両替できる通貨（ほかは翌営業日） */
+  sameDayFx: Currency[];
   bands: Record<AssetClass, Band>;
   /** 非公開資産（ファンド・非上場会社・美術品）＋未払込みの約束額 の上限（総資産に対する割合） */
   privateCap: number;
@@ -213,9 +230,65 @@ export interface Policy {
 /** 1 単位あたりの円（JPY は 1） */
 export type FxRates = Record<Currency, number>;
 
+/** 東京とニューヨークの時刻（'YYYY-MM-DDTHH:mm'） */
+export interface DualTime {
+  tokyo: string;
+  ny: string;
+}
+
+/** 自社株の値動き */
+export interface StockQuote {
+  name: string;
+  exchange: string;
+  currency: Currency;
+  prevClose: number;
+  close: number;
+  closedAt: DualTime;
+  sharesHeld: number;
+  sharesOutstanding: number;
+}
+
+/** 売買禁止期間（決算の前後など） */
+export interface Blackout {
+  from: string;
+  to: string;
+  reason: string;
+}
+
+/** 株を担保にした借入 */
+export interface SecuredLoan {
+  id: string;
+  name: string;
+  institution: string;
+  currency: Currency;
+  balance: number;
+  rate: number;
+  /** 担保に入れている自社株の数 */
+  pledgedShares: number;
+  /** 比率の目標・追加担保の基準・強制売却の基準 */
+  targetLtv: number;
+  callLtv: number;
+  saleLtv: number;
+  /** 追加の担保として数える割合 */
+  advanceRate: { cash: number; treasury: number; equity: number };
+  /** 追加の担保に回せる資産（同じ銀行にある米国債など） */
+  pledgeableHoldings: string[];
+  /** 追加担保の要求（あれば） */
+  call?: { noticeAt: DualTime; deadline: DualTime };
+}
+
+/** 困る場面の時刻 */
+export interface Scene {
+  title: string;
+  cause: string;
+  fxCutoff: DualTime;
+}
+
 export interface Dataset {
   asOf: string;
   asOfTime: string;
+  /** 同じ時刻のニューヨーク */
+  asOfNy: string;
   fx: FxRates;
   holders: Holder[];
   institutions: Institution[];
@@ -225,4 +298,8 @@ export interface Dataset {
   flows: CashFlow[];
   requests: ApprovalRequest[];
   policy: Policy;
+  stock: StockQuote;
+  blackout: Blackout;
+  securedLoans: SecuredLoan[];
+  scene: Scene;
 }

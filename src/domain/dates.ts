@@ -63,3 +63,34 @@ export function formatDateTime(s: string): string {
   const [h, m] = time.split(':');
   return `${formatDate(date, { weekday: false })} ${Number(h)}:${m ?? '00'}`;
 }
+
+/** 'YYYY-MM-DDTHH:mm' → 「7:30」 */
+export function formatTime(s: string): string {
+  const [h, m] = (s.split('T')[1] ?? '0:00').split(':');
+  return `${Number(h)}:${m ?? '00'}`;
+}
+
+/** 'YYYY-MM-DDTHH:mm' → 「12月9日（水）4:00」 */
+export function formatDateTimeW(s: string): string {
+  return `${formatDate(s.slice(0, 10))}${formatTime(s)}`;
+}
+
+function parseDateTime(s: string): number {
+  const [date, time = '00:00'] = s.split('T');
+  const [h, m] = time.split(':').map(Number);
+  return parseDate(date).getTime() + (h * 60 + (m || 0)) * 60_000;
+}
+
+/** 同じ時間帯で書いた2つの時刻の差（分） */
+export function minutesBetween(from: string, to: string): number {
+  return Math.round((parseDateTime(to) - parseDateTime(from)) / 60_000);
+}
+
+/** 1230分 → 「20時間30分」 */
+export function formatDuration(minutes: number): string {
+  const m = Math.max(0, Math.round(minutes));
+  const h = Math.floor(m / 60);
+  const r = m % 60;
+  if (h === 0) return `${r}分`;
+  return r === 0 ? `${h}時間` : `${h}時間${r}分`;
+}
