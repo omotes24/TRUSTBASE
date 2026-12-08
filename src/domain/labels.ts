@@ -46,7 +46,7 @@ export const COUNTRY_NAME: Record<CountryCode, string> = {
 };
 
 export const CLASS_NAME: Record<AssetClass, string> = {
-  family_business: '家業の事業会社株式',
+  own_company: '自社株（創業した会社）',
   real_estate: '不動産',
   listed_equity: '上場株式',
   bond: '債券',
@@ -58,7 +58,7 @@ export const CLASS_NAME: Record<AssetClass, string> = {
 
 /** 表の列見出しなど、狭いところ */
 export const CLASS_SHORT: Record<AssetClass, string> = {
-  family_business: '家業の株式',
+  own_company: '自社株',
   real_estate: '不動産',
   listed_equity: '上場株式',
   bond: '債券',
@@ -69,7 +69,7 @@ export const CLASS_SHORT: Record<AssetClass, string> = {
 };
 
 export const CLASS_ORDER: readonly AssetClass[] = [
-  'family_business',
+  'own_company',
   'real_estate',
   'listed_equity',
   'bond',
@@ -130,10 +130,10 @@ export const CATEGORY_NAME: Record<FlowCategory, string> = {
   distribution: '分配',
   tax: '税金',
   capital_call: '払込請求',
-  loan: '借入',
+  loan: '借入の返済',
   operating: '運営費',
   education: '学費',
-  family: '家族',
+  family: '生活',
   donation: '寄付',
   maintenance: '管理・修繕',
   investment: '投資',

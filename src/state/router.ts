@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 
 // 画面は URL の # で切り替える。どこに置いても動くように、# のあとは英数字とハイフンだけにする。
 // 例：#assets、#approvals-R-101（以前の #/approvals/R-101 の形も読める）
-const SECTIONS = ['assets', 'portfolio', 'cashflow', 'approvals', 'data'] as const;
+const SECTIONS = ['collateral', 'assets', 'portfolio', 'cashflow', 'approvals', 'data'] as const;
 
 export function parseHash(hash: string): string[] {
   const h = decodeURIComponent(hash.replace(/^#\/?/, ''));

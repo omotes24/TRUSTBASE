@@ -1,9 +1,9 @@
 import { useState, type FormEvent } from 'react';
-import { formatDate } from '../domain/dates';
+import { formatDate, formatTime } from '../domain/dates';
 import { forecast, selectFlows } from '../domain/forecast';
 import { planFunding } from '../domain/funding';
 import { CATEGORY_NAME, CERTAINTY_NAME, CURRENCY_NAME } from '../domain/labels';
-import { formatMoney, formatPct } from '../domain/money';
+import { formatMoney, formatPct, toJPY } from '../domain/money';
 import { privateExposure, spendable } from '../domain/portfolio';
 import { CURRENCIES, type CashFlow, type Currency } from '../domain/types';
 import { LONG_RANGE } from '../data/dataset';
@@ -30,6 +30,9 @@ export function CashFlowPage() {
 
   const sp = spendable(data);
   const uncalled = privateExposure(data).uncalledJPY;
+  const longRange = LONG_RANGE.map((l) => ({ ...l, jpy: l.kind === 'uncalled' ? uncalled : toJPY(l.amount, l.currency, data.fx) }));
+  const allWithin = longRange.every((l) => l.jpy <= sp.withinWeekJPY);
+  const pendingCures = data.requests.filter((r) => r.cureOf && flows.some((f) => f.requestId === r.id && f.certainty !== 'confirmed'));
 
   return (
     <main className="page" id="main" tabIndex={-1}>
@@ -45,14 +48,22 @@ export function CashFlowPage() {
             <>
               {changed ? 'この想定では、' : ''}
               {horizonText}までに、
-              <Alert>{short.map((c) => `${CURRENCY_NAME[c]}は${formatDate(fc[c].firstBreach!, { weekday: false })}に`).join('、')}</Alert>
+              <Alert>
+                {short
+                  .map((c) => `${CURRENCY_NAME[c]}は${fc[c].firstBreach! <= data.asOf ? '今日' : `${formatDate(fc[c].firstBreach!, { weekday: false })}に`}`)
+                  .join('、')}
+              </Alert>
               安全水準を下回ります。
             </>
           )
         }
       >
         <p className="lede">
-          今日動かせるお金から始めて、確定・予定・見込みの入出金を日付順に足し引きしています。下の想定を切り替えると、すべての図と表が同じ条件で計算し直されます。
+          今日動かせるお金から始めて、確定・予定・見込みの入出金を日付順に足し引きしています。
+          {pendingCures.length
+            ? `銀行への返済（${pendingCures.map((r) => r.id).join('、')}）は、決裁の前でも必ず出ていくお金として数えています。`
+            : ''}
+          下の想定を切り替えると、すべての図と表が同じ条件で計算し直されます。
           {short.length > 0 && plan.every((n) => n.uncovered <= 0) ? '足りない分は、下の手当て案で賄えます。' : ''}
         </p>
       </PageHead>
@@ -104,7 +115,9 @@ export function CashFlowPage() {
                 <span className="muted num">
                   今日 {formatMoney(fc[c].start, c)}　{ui.horizon === 'month' ? '来月末' : '90日先'} {formatMoney(fc[c].end, c)}
                 </span>
-                {fc[c].shortfall > 0 ? <span className="is-alert">{formatDate(fc[c].firstBreach!, { weekday: false })}に下回る</span> : null}
+                {fc[c].shortfall > 0 ? (
+                  <span className="is-alert">{fc[c].firstBreach! <= data.asOf ? '今日' : `${formatDate(fc[c].firstBreach!, { weekday: false })}に`}下回る</span>
+                ) : null}
               </figcaption>
               <BalanceChart fc={fc[c]} baseline={changed ? baseline[c] : undefined} start={data.asOf} end={end} height={190} title={`${CURRENCY_NAME[c]}の残高`} />
             </figure>
@@ -113,7 +126,12 @@ export function CashFlowPage() {
       </Section>
 
       {plan.length > 0 ? (
-        <Section title="足りない分の手当て案" note="使っていない他の通貨の現金から先に回し、運用中の資産はなるべく崩しません。両替は、下回る日の2営業日前までに行います。">
+        <Section
+          title="足りない分の手当て案"
+          note={`使っていない他の通貨の現金から先に回し、運用中の資産はなるべく崩しません。両替は、下回る日の2営業日前までに行います。今日のうちに要る分は、当日決済の両替（東京${formatTime(
+            data.scene.fxCutoff.tokyo,
+          )}まで）で賄います。`}
+        >
           <div className="scroll-x">
             <table className="tbl">
               <thead>
@@ -136,7 +154,7 @@ export function CashFlowPage() {
                       {i === 0 ? (
                         <th scope="row" rowSpan={Math.max(1, n.steps.length)}>
                           {CURRENCY_NAME[n.currency]}
-                          <span className="cellnote">{formatDate(n.breachDate, { weekday: false })}に下回る</span>
+                          <span className="cellnote">{n.breachDate <= data.asOf ? '今日' : formatDate(n.breachDate, { weekday: false })}に下回る</span>
                         </th>
                       ) : null}
                       {i === 0 ? (
@@ -154,7 +172,9 @@ export function CashFlowPage() {
                           <Alert>手当てが見つかりません</Alert>
                         )}
                       </td>
-                      <td>{s ? formatDate(s.executeBy) : ''}</td>
+                      <td className={s?.sameDay ? 'is-alert nowrap' : 'nowrap'}>
+                        {s ? (s.sameDay && s.cutoff ? `今日${formatTime(s.cutoff.tokyo)}（東京）` : formatDate(s.executeBy)) : ''}
+                      </td>
                       <td className="r num">{s ? disp.jpy(s.costJPY) : ''}</td>
                     </tr>
                   )),
@@ -230,7 +250,7 @@ export function CashFlowPage() {
 
       <Section
         title="90日より先の、大きな支払いへの備え"
-        note={`1週間以内に用意できるお金は約${disp.jpy(sp.withinWeekJPY)}です。どれも、その範囲で賄える規模です。`}
+        note={`1週間以内に用意できるお金は約${disp.jpy(sp.withinWeekJPY)}です。${allWithin ? 'どれも、その範囲で賄える規模です。' : 'その範囲を超えるものがあります。'}`}
       >
         <div className="scroll-x">
           <table className="tbl">
@@ -247,17 +267,17 @@ export function CashFlowPage() {
               </tr>
             </thead>
             <tbody>
-              {LONG_RANGE.map((l) => {
-                const amount = l.kind === 'uncalled' ? uncalled : l.amountJPY;
-                return (
-                  <tr key={l.label}>
-                    <th scope="row">{l.label}</th>
-                    <td>{l.when}</td>
-                    <td className="r num">{disp.jpy(amount)}</td>
-                    <td className="r num">{formatPct(amount / sp.withinWeekJPY)}</td>
-                  </tr>
-                );
-              })}
+              {longRange.map((l) => (
+                <tr key={l.label}>
+                  <th scope="row">{l.label}</th>
+                  <td>{l.when}</td>
+                  <td className="r num">
+                    {l.kind === 'uncalled' || l.currency === disp.currency ? disp.jpy(l.jpy) : formatMoney(l.amount, l.currency)}
+                    {l.kind !== 'uncalled' && l.currency !== disp.currency ? <span className="cellnote">{disp.jpy(l.jpy)}</span> : null}
+                  </td>
+                  <td className={`r num${l.jpy > sp.withinWeekJPY ? ' is-alert' : ''}`}>{formatPct(l.jpy / sp.withinWeekJPY)}</td>
+                </tr>
+              ))}
             </tbody>
           </table>
         </div>
@@ -312,7 +332,7 @@ function Simulator() {
       <form className="sim__form" onSubmit={submit} noValidate>
         <label className="field">
           <span className="field__label">内容</span>
-          <input type="text" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="例：ロンドンの不動産" />
+          <input type="text" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="例：AIスタートアップへの出資" />
         </label>
         <label className="field field--amount">
           <span className="field__label">金額（万）</span>

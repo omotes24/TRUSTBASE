@@ -212,6 +212,17 @@ a:hover {
   font-variant-numeric: tabular-nums;
 }
 
+/* 追加担保の要求が出ている間だけ、担保の横に朱の点 */
+.nav__dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 5px;
+  border-radius: 50%;
+  background: var(--red);
+  vertical-align: 2px;
+}
+
 /* ── 切り替え・入力 ─────────────────────── */
 
 .segmented {
@@ -825,6 +836,121 @@ a:hover {
 
 .spark {
   display: block;
+}
+
+/* ── 担保の比率の目盛り ───────────────────── */
+
+.gauge {
+  width: 100%;
+  margin-top: 8px;
+}
+
+.gauge svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.gauge__axis {
+  stroke: #9a9a9a;
+  stroke-width: 2;
+}
+
+.gauge__axis--over {
+  stroke: var(--red);
+}
+
+.gauge__tick {
+  stroke: #6b6b6b;
+  stroke-width: 1;
+}
+
+.gauge__mark {
+  stroke-width: 2;
+}
+
+.gauge__mark--now {
+  fill: var(--navy);
+  stroke: #fff;
+}
+
+.gauge__mark--over {
+  fill: var(--red);
+}
+
+.gauge__mark--after {
+  fill: #fff;
+  stroke: var(--navy);
+}
+
+.gauge__mark--before {
+  fill: #fff;
+  stroke: var(--base-line);
+}
+
+.gauge__label {
+  fill: var(--ink);
+  font-size: var(--fs);
+  font-weight: 600;
+  font-family: var(--font);
+}
+
+.gauge__label.is-alert {
+  fill: var(--red);
+}
+
+.legend__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* ── 時刻の表 ───────────────────────────── */
+
+.timeline__row--past th,
+.timeline__row--past td {
+  color: var(--ink-sub);
+}
+
+.timeline__row--now th,
+.timeline__row--now td {
+  font-weight: 600;
+  color: var(--navy);
+  border-top: 2px solid var(--navy);
+}
+
+.timeline__row--due.timeline__row--future th,
+.timeline__row--due.timeline__row--future td:last-child {
+  color: var(--red);
+}
+
+.tbl.options td,
+.tbl.options th {
+  vertical-align: top;
+}
+
+.tbl.options tbody th {
+  min-width: 11.5em;
+}
+
+/* 表の見出しの列に、口座などの短い説明を添えるとき */
+.tbl th.th-note {
+  min-width: 8em;
+  max-width: 16em;
+}
+
+.tbl.options td:nth-child(2) {
+  white-space: nowrap;
+}
+
+.marked {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+}
+
+.tbl td.c .checkmark {
+  display: inline-block;
 }
 
 .legend {
@@ -1499,9 +1625,59 @@ a:hover {
   }
 
   /* 列の多い表は、つぶさずに横へ送って読む */
-  .scroll-x > .tbl:not(.tbl--bars),
+  .scroll-x > .tbl:not(.tbl--bars):not(.tbl--stack),
   .scroll-x > .matrix {
     min-width: 600px;
+  }
+
+  /* 文の多い表は、1行を1つのまとまりにして縦に積む */
+  .tbl--stack thead {
+    display: none;
+  }
+
+  .tbl--stack,
+  .tbl--stack tbody {
+    display: block;
+  }
+
+  .tbl--stack tr {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 14px 0;
+    border-bottom: 1px solid var(--rule);
+  }
+
+  .tbl.tbl--stack tr > th,
+  .tbl.tbl--stack tr > td {
+    display: block;
+    padding: 0;
+    border: 0;
+    text-align: left;
+  }
+
+  .tbl--stack tr > th {
+    order: -1;
+  }
+
+  .tbl.tbl--stack tr > td[data-label] {
+    display: grid;
+    grid-template-columns: 7.5em 1fr;
+    gap: 8px;
+  }
+
+  .tbl--stack tr > td[data-label]::before {
+    content: attr(data-label);
+    color: var(--ink-sub);
+  }
+
+  .tbl--stack tr > td.is-blank {
+    display: none;
+  }
+
+  .tbl.tbl--stack .cellnote {
+    display: inline;
+    margin-left: 6px;
   }
 
   .scroll-x > .tbl--ledger {

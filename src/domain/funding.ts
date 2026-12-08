@@ -1,12 +1,13 @@
 // 足りない通貨への手当て案：①他通貨の余剰から両替 → ②同じ通貨の国債を売却 → ③融資枠。
 // 使っていない現金から先に回し、運用中の資産はなるべく崩さない。
+// 今日のうちに要るときは、当日決済できる両替だけを使う（国債の売却は翌営業日の受け渡しで間に合わない）。
 
 import { subtractBusinessDays } from './dates';
 import { CURRENCY_NAME } from './labels';
 import { convert, roundDownNice, roundUpNice, toJPY } from './money';
 import type { Forecast } from './forecast';
 import { holderOf } from './portfolio';
-import type { CashFlow, Currency, Dataset } from './types';
+import type { CashFlow, Currency, Dataset, DualTime } from './types';
 import { CURRENCIES } from './types';
 
 export type FundingKind = 'fx' | 'bond' | 'credit';
@@ -21,6 +22,9 @@ export interface FundingStep {
   amountFrom: number;
   costJPY: number;
   executeBy: string;
+  /** 当日決済の両替（締め切りの時刻がある） */
+  sameDay?: boolean;
+  cutoff?: DualTime;
   label: string;
 }
 
@@ -69,12 +73,16 @@ export function planFunding(d: Dataset, fc: Forecast): FundingNeed[] {
       const day = subtractBusinessDays(breachDate, n);
       return day < d.asOf ? d.asOf : day;
     };
+    // 今日のうちに足りなくなる：当日決済の両替だけが間に合う
+    const today = breachDate <= d.asOf;
+    const sameDayOk = (s: Currency) => !today || d.policy.sameDayFx.includes(s);
+    const bps = (s: Currency) => fxCostBps(s, c) + (today ? d.policy.sameDayFxPremiumBps : 0);
     const needed = roundUpNice(fc[c].shortfall);
     let remaining = needed;
     const steps: FundingStep[] = [];
 
-    const sources = CURRENCIES.filter((s) => s !== c && surplus[s] > 0).sort(
-      (a, b) => fxCostBps(a, c) - fxCostBps(b, c) || toJPY(surplus[b], b, d.fx) - toJPY(surplus[a], a, d.fx),
+    const sources = CURRENCIES.filter((s) => s !== c && surplus[s] > 0 && sameDayOk(s)).sort(
+      (a, b) => bps(a) - bps(b) || toJPY(surplus[b], b, d.fx) - toJPY(surplus[a], a, d.fx),
     );
     for (const s of sources) {
       if (remaining <= 0) break;
@@ -90,13 +98,17 @@ export function planFunding(d: Dataset, fc: Forecast): FundingNeed[] {
         to: c,
         amountTo: take,
         amountFrom: from,
-        costJPY: (toJPY(from, s, d.fx) * fxCostBps(s, c)) / 10_000,
-        executeBy: latest(2),
-        label: `${CURRENCY_NAME[s]}から${CURRENCY_NAME[c]}へ両替`,
+        costJPY: (toJPY(from, s, d.fx) * bps(s)) / 10_000,
+        executeBy: today ? d.asOf : latest(2),
+        sameDay: today,
+        cutoff: today ? d.scene.fxCutoff : undefined,
+        label: today
+          ? `${CURRENCY_NAME[s]}から${CURRENCY_NAME[c]}へ当日決済で両替`
+          : `${CURRENCY_NAME[s]}から${CURRENCY_NAME[c]}へ両替`,
       });
     }
 
-    if (remaining > 0 && bondCap[c] > 0) {
+    if (remaining > 0 && bondCap[c] > 0 && !today) {
       const take = Math.min(remaining, bondCap[c]);
       bondCap[c] -= take;
       remaining -= take;
@@ -112,7 +124,7 @@ export function planFunding(d: Dataset, fc: Forecast): FundingNeed[] {
       });
     }
 
-    if (remaining > 0 && credit && creditLeft > 0) {
+    if (remaining > 0 && credit && creditLeft > 0 && !today) {
       const available = convert(creditLeft, credit.currency, c, d.fx);
       const take = Math.min(remaining, available);
       creditLeft -= convert(take, c, credit.currency, d.fx);

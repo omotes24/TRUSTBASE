@@ -71,8 +71,8 @@ export const byClass = (d: Dataset) => groupHoldings<AssetClass>(d, (h) => h.ass
 export const byCountry = (d: Dataset) => groupHoldings<CountryCode>(d, (h) => h.country);
 export const byCurrency = (d: Dataset) => groupHoldings<Currency>(d, (h) => h.currency, CURRENCIES);
 export const byInstitution = (d: Dataset) => groupHoldings<string>(d, (h) => h.institution);
-export const byHolder = (d: Dataset) =>
-  groupHoldings<HolderId>(d, (h) => h.holder, ['office_jp', 'office_sg', 'gen1', 'gen2', 'gen3', 'gen4']);
+export const HOLDER_ORDER: readonly HolderId[] = ['self', 'office_jp', 'llc_us', 'office_sg', 'foundation', 'trust'];
+export const byHolder = (d: Dataset) => groupHoldings<HolderId>(d, (h) => h.holder, HOLDER_ORDER);
 
 /** 国 × 種類 の一覧表 */
 export interface Matrix {
@@ -116,7 +116,7 @@ export function ladder(d: Dataset): { tier: LiquidityTier; valueJPY: number; sha
   });
 }
 
-// ── Q1：今日動かせるお金 ───────────────────────────
+// ── 今日動かせるお金 ─────────────────────────────
 
 export interface Spendable {
   /** 通貨ごとの、今日動かせる額（現地通貨） */
@@ -124,10 +124,10 @@ export interface Spendable {
   totalJPY: number;
   /** 動かせる額を生んでいる口座 */
   accounts: Holding[];
-  /** 家族全体の現金・預金 */
-  familyCashJPY: number;
-  /** 除いたもの（円換算） */
-  excluded: { personal: number; trust: number; timeDeposit: number; pledged: number };
+  /** 現金・預金の全体（財団・信託を含む） */
+  allCashJPY: number;
+  /** 除いたもの（円換算）。restricted は財団・信託など、使いみちが決まっているもの */
+  excluded: { restricted: number; timeDeposit: number; pledged: number };
   /** 1週間以内に用意できるお金（円換算。売却コストと税を見込む） */
   withinWeekJPY: number;
   withinWeek: { timeDeposit: number; equity: number; bond: number };
@@ -136,20 +136,16 @@ export interface Spendable {
 export function spendable(d: Dataset): Spendable {
   const byCur = Object.fromEntries(CURRENCIES.map((c) => [c, 0])) as Record<Currency, number>;
   const accounts: Holding[] = [];
-  const excluded = { personal: 0, trust: 0, timeDeposit: 0, pledged: 0 };
-  let familyCashJPY = 0;
+  const excluded = { restricted: 0, timeDeposit: 0, pledged: 0 };
+  let allCashJPY = 0;
 
   for (const h of d.holdings) {
     if (h.assetClass !== 'cash') continue;
     const holder = holderOf(d, h.holder);
     const jpy = holdingJPY(h, d);
-    familyCashJPY += jpy;
-    if (holder.kind === 'person') {
-      excluded.personal += jpy;
-      continue;
-    }
-    if (holder.kind === 'trust' || !holder.usableByOffice) {
-      excluded.trust += jpy;
+    allCashJPY += jpy;
+    if (!holder.usableByOffice) {
+      excluded.restricted += jpy;
       continue;
     }
     if (h.liquidity !== 'today') {
@@ -172,7 +168,7 @@ export function spendable(d: Dataset): Spendable {
   }
   const withinWeekJPY = totalJPY + withinWeek.timeDeposit + withinWeek.equity + withinWeek.bond;
 
-  return { byCurrency: byCur, totalJPY, accounts, familyCashJPY, excluded, withinWeekJPY, withinWeek };
+  return { byCurrency: byCur, totalJPY, accounts, allCashJPY, excluded, withinWeekJPY, withinWeek };
 }
 
 // ── 方針に関わる比率 ─────────────────────────────
@@ -216,12 +212,12 @@ export function byMethod(d: Dataset): { method: ValuationMethod; valueJPY: numbe
     .filter((x) => x.valueJPY > 0);
 }
 
-/** 家業の株式は3つの持ち分を1つの資産として数える（集中の度合いを見るため） */
+/** 自社株は、担保に入れている分と入れていない分を1つの資産として数える（集中の度合いを見るため） */
 export function topExposures(d: Dataset, n = 5): { name: string; valueJPY: number; share: number }[] {
   const total = totals(d).assetsJPY;
   const map = new Map<string, number>();
   for (const h of d.holdings) {
-    const name = h.assetClass === 'family_business' ? '家業の事業会社株式（3つの持ち分の合計）' : h.name;
+    const name = h.assetClass === 'own_company' ? `自社株（${d.stock.exchange}、担保に入れている分を含む）` : h.name;
     map.set(name, (map.get(name) ?? 0) + holdingJPY(h, d));
   }
   return [...map.entries()]

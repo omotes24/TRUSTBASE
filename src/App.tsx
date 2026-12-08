@@ -1,10 +1,12 @@
-import { FAMILY } from './data/dataset';
-import { formatDate } from './domain/dates';
+import { PERSONA } from './data/dataset';
+import { loanState, primaryLoan } from './domain/collateral';
+import { formatDate, formatTime } from './domain/dates';
 import { CURRENCY_SHORT } from './domain/labels';
 import { CURRENCIES, type Currency } from './domain/types';
 import { ApprovalDetail, ApprovalList } from './pages/Approvals';
 import { Assets } from './pages/Assets';
 import { CashFlowPage } from './pages/CashFlow';
+import { Collateral } from './pages/Collateral';
 import { DataSources } from './pages/DataSources';
 import { Home } from './pages/Home';
 import { Portfolio } from './pages/Portfolio';
@@ -14,6 +16,7 @@ import { Segmented } from './ui/common';
 
 const NAV: { path: string; label: string }[] = [
   { path: '', label: 'ホーム' },
+  { path: 'collateral', label: '担保' },
   { path: 'assets', label: '全資産' },
   { path: 'portfolio', label: '内訳' },
   { path: 'cashflow', label: '資金繰り' },
@@ -26,11 +29,16 @@ function Shell() {
   const { state, data, dispatch } = useApp();
   const section = route[0] ?? '';
   const openCount = openRequests(data, state.decisions).length;
+  const loan = primaryLoan(data);
+  const callOpen = loan ? loanState(data, state.decisions, loan).status !== 'ok' : false;
 
   let page;
   switch (section) {
     case '':
       page = <Home />;
+      break;
+    case 'collateral':
+      page = <Collateral />;
       break;
     case 'assets':
       page = <Assets />;
@@ -79,8 +87,10 @@ function Shell() {
             </svg>
             TRUSTBASE
           </a>
-          <span className="top__org">{FAMILY.office}</span>
-          <span className="top__asof">{formatDate(data.asOf, { year: true })} 9:00 時点</span>
+          <span className="top__org">{PERSONA.office}</span>
+          <span className="top__asof">
+            {formatDate(data.asOf, { year: true })} {formatTime(data.asOfTime)}（東京）時点
+          </span>
           <div className="top__right">
             <Segmented<Currency>
               label="表示通貨"
@@ -88,7 +98,9 @@ function Shell() {
               onChange={(c) => dispatch({ type: 'currency', currency: c })}
               options={CURRENCIES.map((c) => ({ value: c, label: CURRENCY_SHORT[c] }))}
             />
-            <span className="top__user">{FAMILY.representative}（代表）</span>
+            <span className="top__user">
+              {PERSONA.name}（{PERSONA.role}）
+            </span>
           </div>
         </div>
         <nav className="nav" aria-label="画面">
@@ -100,6 +112,9 @@ function Shell() {
                   <a href={href(...(n.path ? [n.path] : []))} aria-current={active ? 'page' : undefined}>
                     {n.label}
                     {n.path === 'approvals' && openCount > 0 ? <span className="nav__count">{openCount}</span> : null}
+                    {n.path === 'collateral' && callOpen ? (
+                      <span className="nav__dot" role="img" aria-label="追加担保の要求あり" />
+                    ) : null}
                   </a>
                 </li>
               );
@@ -110,7 +125,7 @@ function Shell() {
       {page}
       <footer className="foot">
         <p>
-          デモ用の架空のデータです（{formatDate(data.asOf, { year: true, weekday: false })} 9:00 時点、想定の為替レート）。実在の金融機関・企業・人物とは関係ありません。
+          デモ用の架空のデータです（{formatDate(data.asOf, { year: true, weekday: false })} {formatTime(data.asOfTime)}（東京）時点、想定の為替レート）。実在の人物・企業・金融機関とは関係ありません。
         </p>
       </footer>
     </>

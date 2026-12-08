@@ -3,7 +3,7 @@ import { addDays, daysBetween, formatDate, formatDateShort } from '../domain/dat
 import type { CurrencyForecast, ForecastPoint } from '../domain/forecast';
 import { CERTAINTY_NAME, TIER_NAME } from '../domain/labels';
 import { formatMoney, formatPct } from '../domain/money';
-import type { Band, Currency, LiquidityTier } from '../domain/types';
+import type { Band, Currency, LiquidityTier, SecuredLoan } from '../domain/types';
 
 // ── 共通 ──────────────────────────────────
 
@@ -143,7 +143,8 @@ export function BalanceChart({
     bufCandidates.find((p) => p.y + 4 <= m.top + ih && p.y - 14 >= m.top && !crosses(p.x - 4, p.x + bufW + 4, p.y - 16, p.y + 6)) ??
     bufCandidates[3];
 
-  const hoverPoint = hover ? fc.points.find((p) => p.date === hover) : undefined;
+  // 今日は、朝の残高と当日の入出金のあとの2点がある
+  const hoverFlows = hover ? fc.points.filter((p) => p.date === hover).flatMap((p) => p.flows) : [];
   const hoverX = hover ? x(hover) : 0;
   const minLabel = `最も少ない日 ${formatDateShort(fc.min.date)}　${formatMoney(fc.min.balance, c)}`;
   const minX = x(fc.min.date);
@@ -219,10 +220,14 @@ export function BalanceChart({
         <div className="tooltip" style={{ left: Math.min(Math.max(hoverX, 120), width - 120) }} role="status">
           <p className="tooltip__value">{formatMoney(balanceAt(fc.points, hover), c)}</p>
           <p className="tooltip__label">{formatDate(hover)}の残高</p>
-          {hoverPoint?.flows.map((f) => (
+          {hoverFlows.map((f) => (
             <p key={f.id} className="tooltip__row">
               <span className="num">{formatMoney(f.amount, c, { signed: true })}</span> {f.label}
-              {f.hypothetical ? '（想定）' : f.requestId && f.category !== 'fx' ? '（承認待ち）' : `（${CERTAINTY_NAME[f.certainty]}）`}
+              {f.hypothetical
+                ? '（想定）'
+                : f.requestId && f.category !== 'fx' && f.certainty !== 'confirmed'
+                  ? '（承認待ち）'
+                  : `（${CERTAINTY_NAME[f.certainty]}）`}
             </p>
           ))}
         </div>
@@ -318,5 +323,72 @@ export function LadderBar({ items, format }: { items: { tier: LiquidityTier; val
         ))}
       </figcaption>
     </figure>
+  );
+}
+
+// ── 担保の比率（目盛りの上の位置） ─────────────────
+
+export interface GaugeMark {
+  value: number;
+  label: string;
+  /** now：いま（基準を超えていれば朱）／after：返したあと／before：返す前 */
+  tone: 'now' | 'after' | 'before';
+}
+
+/** 0%から始まる目盛りに、目標・追加担保の基準・強制売却の基準と、いまの比率を置く */
+export function LtvGauge({ loan, marks, title }: { loan: SecuredLoan; marks: GaugeMark[]; title: string }) {
+  const [ref, measured] = useWidth<HTMLDivElement>();
+  const width = Math.max(300, measured || 560);
+  const narrow = width < 480;
+  const max = Math.max(0.5, loan.saleLtv + 0.05, ...marks.map((mk) => mk.value + 0.04));
+  const m = { left: 14, right: 14 };
+  const iw = width - m.left - m.right;
+  const x = (v: number) => m.left + (Math.min(max, Math.max(0, v)) / max) * iw;
+  const axisY = 44;
+  const height = axisY + 50;
+  const thresholds = [
+    { v: loan.targetLtv, label: `目標${formatPct(loan.targetLtv, 0)}`, row: 0 },
+    { v: loan.callLtv, label: `${narrow ? '基準' : '追加担保の基準'}${formatPct(loan.callLtv, 0)}`, row: 1 },
+    { v: loan.saleLtv, label: `${narrow ? '売却' : '強制売却'}${formatPct(loan.saleLtv, 0)}`, row: 0 },
+  ];
+  const sorted = [...marks].sort((a, b) => a.value - b.value);
+  const over = (v: number) => v > loan.callLtv + 1e-9;
+  return (
+    <div className="gauge" ref={ref}>
+      <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`${title}。${marks.map((mk) => mk.label).join('、')}。`}>
+        <line className="gauge__axis" x1={x(0)} x2={x(loan.callLtv)} y1={axisY} y2={axisY} />
+        <line className="gauge__axis gauge__axis--over" x1={x(loan.callLtv)} x2={x(max)} y1={axisY} y2={axisY} />
+        <line className="gauge__tick" x1={x(0)} x2={x(0)} y1={axisY - 5} y2={axisY + 5} />
+        <text className="tick" x={x(0)} y={axisY + 22} textAnchor="start">
+          0%
+        </text>
+        {thresholds.map((t) => (
+          <g key={t.label}>
+            <line className="gauge__tick" x1={x(t.v)} x2={x(t.v)} y1={axisY - 7} y2={axisY + 7} />
+            <text className="tick" x={x(t.v)} y={axisY + 22 + t.row * 18} textAnchor="middle">
+              {t.label}
+            </text>
+          </g>
+        ))}
+        {sorted.map((mk, i) => {
+          // 2つ並ぶときは、左の印の文字を左へ、右の印の文字を右へ出して重ならないようにする
+          const anchor = sorted.length === 1 ? 'middle' : i === 0 ? 'end' : 'start';
+          const tx = anchor === 'end' ? x(mk.value) + 6 : anchor === 'start' ? x(mk.value) - 6 : x(mk.value);
+          return (
+            <g key={mk.label}>
+              <circle
+                className={`gauge__mark gauge__mark--${mk.tone}${mk.tone === 'now' && over(mk.value) ? ' gauge__mark--over' : ''}`}
+                cx={x(mk.value)}
+                cy={axisY}
+                r={mk.tone === 'now' ? 6.5 : 5.5}
+              />
+              <text className={`gauge__label${mk.tone === 'now' && over(mk.value) ? ' is-alert' : ''}`} x={tx} y={axisY - 15} textAnchor={anchor}>
+                {mk.label}
+              </text>
+            </g>
+          );
+        })}
+      </svg>
+    </div>
   );
 }
